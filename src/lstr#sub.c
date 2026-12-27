@@ -144,6 +144,9 @@ int lstr_insert(struct lstr_alloc *a, lstr_t *to, const lstr_t *ins,
         tail        = target->len - pos;
     }
 
+    /* The three parts of target add up to max(pos, target->len). */
+    if (ins->len > (size_t)-1 - (take_target + gap + tail))
+        return LSTR_ERR_NOMEM;
     total = take_target + gap + ins->len + tail;
     rc = lstr_reserve(a, to, total);
     if (rc != LSTR_OK) return rc;
@@ -180,6 +183,7 @@ int lstr_overlay(struct lstr_alloc *a, lstr_t *to, const lstr_t *ins,
     if (to == NULL || ins == NULL || target == NULL || pos == 0)
         return LSTR_ERR_BADARG;
 
+    if (ins->len > (size_t)-1 - (pos - 1)) return LSTR_ERR_NOMEM;
     end        = pos - 1 + ins->len;
     result_len = (target->len > end) ? target->len : end;
 
@@ -216,7 +220,8 @@ int lstr_delstr(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
     }
 
     before_len = start - 1;
-    if (len == LSTR_REST || start - 1 + len > from->len) {
+    /* Not start - 1 + len > from->len: that sum can wrap. */
+    if (len == LSTR_REST || len > from->len - (start - 1)) {
         after_start = from->len;
         after_len   = 0;
     } else {
