@@ -29,6 +29,7 @@ struct lstr_alloc {
  * Returns a pointer to a static struct (no allocation needed) -
  * the static contains only function pointers, which are immutable
  * and reentrancy-safe. */
-struct lstr_alloc *lstr_default_alloc(void);
+struct lstr_alloc *lstr_default_alloc(void)
+    asm("LSTRDFLT");
 
 #endif /* LSTRALLOC_H */

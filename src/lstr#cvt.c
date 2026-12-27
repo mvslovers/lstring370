@@ -20,7 +20,7 @@
 #include <ctype.h>
 #include <limits.h>
 
-#include "lstring.h"
+#include "lstr.h"
 
 /* ------------------------------------------------------------------ */
 /*  Character / digit helpers                                         */
@@ -55,25 +55,25 @@ static int dec_to_val(int c)
 /*  C2X / X2C                                                         */
 /* ------------------------------------------------------------------ */
 
-int Lc2x(struct lstr_alloc *a, PLstr to, const PLstr from)
+int lstr_c2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 {
     size_t i;
     int    rc;
 
     if (to == NULL || from == NULL) return LSTR_ERR_BADARG;
-    rc = Lfx(a, to, from->len * 2);
+    rc = lstr_reserve(a, to, from->len * 2);
     if (rc != LSTR_OK) return rc;
 
     for (i = 0; i < from->len; i++) {
-        unsigned char b = from->pstr[i];
-        to->pstr[2 * i]     = nibble_to_hex(b >> 4);
-        to->pstr[2 * i + 1] = nibble_to_hex(b);
+        unsigned char b = from->data[i];
+        to->data[2 * i]     = nibble_to_hex(b >> 4);
+        to->data[2 * i + 1] = nibble_to_hex(b);
     }
     to->len = from->len * 2;
     return LSTR_OK;
 }
 
-int Lx2c(struct lstr_alloc *a, PLstr to, const PLstr from)
+int lstr_x2c(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 {
     /* Hex strings may contain blanks between byte boundaries. We
      * scan once to filter blanks, then convert nibble pairs. */
@@ -86,26 +86,26 @@ int Lx2c(struct lstr_alloc *a, PLstr to, const PLstr from)
 
     /* Count hex digits to size output. */
     for (i = 0; i < from->len; i++) {
-        unsigned char c = from->pstr[i];
+        unsigned char c = from->data[i];
         if (c == ' ' || c == '\t') continue;
         if (hex_to_nibble(c) < 0) return LSTR_ERR_BADARG;
         nibbles++;
     }
     if ((nibbles & 1) != 0) return LSTR_ERR_BADARG;
 
-    rc = Lfx(a, to, nibbles / 2);
+    rc = lstr_reserve(a, to, nibbles / 2);
     if (rc != LSTR_OK) return rc;
     to->len = 0;
 
     for (i = 0; i < from->len; i++) {
-        unsigned char c = from->pstr[i];
+        unsigned char c = from->data[i];
         int v;
         if (c == ' ' || c == '\t') continue;
         v = hex_to_nibble(c);
         if (high < 0) {
             high = v;
         } else {
-            to->pstr[to->len++] = (unsigned char)((high << 4) | v);
+            to->data[to->len++] = (unsigned char)((high << 4) | v);
             high = -1;
         }
     }
@@ -118,14 +118,14 @@ int Lx2c(struct lstr_alloc *a, PLstr to, const PLstr from)
 
 /* Parse a non-negative decimal digit string into *out. Returns
  * LSTR_OK on success, LSTR_ERR_BADARG for bad input or overflow. */
-static int parse_udec(const PLstr s, unsigned long *out)
+static int parse_udec(const lstr_t *s, unsigned long *out)
 {
     unsigned long v = 0;
     size_t i;
 
     if (s->len == 0) return LSTR_ERR_BADARG;
     for (i = 0; i < s->len; i++) {
-        int d = dec_to_val(s->pstr[i]);
+        int d = dec_to_val(s->data[i]);
         if (d < 0) return LSTR_ERR_BADARG;
         if (v > ULONG_MAX / 10) return LSTR_ERR_BADARG;
         v *= 10;
@@ -137,7 +137,7 @@ static int parse_udec(const PLstr s, unsigned long *out)
 }
 
 /* Parse a hex digit string (no spaces) into *out. */
-static int parse_uhex(const PLstr s, unsigned long *out)
+static int parse_uhex(const lstr_t *s, unsigned long *out)
 {
     unsigned long v = 0;
     size_t i;
@@ -145,7 +145,7 @@ static int parse_uhex(const PLstr s, unsigned long *out)
     if (s->len == 0) return LSTR_ERR_BADARG;
     if (s->len > sizeof(unsigned long) * 2) return LSTR_ERR_BADARG;
     for (i = 0; i < s->len; i++) {
-        int n = hex_to_nibble(s->pstr[i]);
+        int n = hex_to_nibble(s->data[i]);
         if (n < 0) return LSTR_ERR_BADARG;
         v = (v << 4) | (unsigned long)n;
     }
@@ -154,7 +154,7 @@ static int parse_uhex(const PLstr s, unsigned long *out)
 }
 
 /* Render an unsigned integer to `to` as decimal digits. */
-static int render_udec(struct lstr_alloc *a, PLstr to, unsigned long v)
+static int render_udec(struct lstr_alloc *a, lstr_t *to, unsigned long v)
 {
     char buf[32];
     int  n = 0;
@@ -169,11 +169,11 @@ static int render_udec(struct lstr_alloc *a, PLstr to, unsigned long v)
         }
     }
 
-    rc = Lfx(a, to, (size_t)n);
+    rc = lstr_reserve(a, to, (size_t)n);
     if (rc != LSTR_OK) return rc;
     {
         int i;
-        for (i = 0; i < n; i++) to->pstr[i] = (unsigned char)buf[n - 1 - i];
+        for (i = 0; i < n; i++) to->data[i] = (unsigned char)buf[n - 1 - i];
     }
     to->len = (size_t)n;
     return LSTR_OK;
@@ -181,7 +181,7 @@ static int render_udec(struct lstr_alloc *a, PLstr to, unsigned long v)
 
 /* Render an unsigned integer to `to` as hex digits (uppercase, no
  * leading zero unless v == 0). */
-static int render_uhex(struct lstr_alloc *a, PLstr to, unsigned long v)
+static int render_uhex(struct lstr_alloc *a, lstr_t *to, unsigned long v)
 {
     char buf[32];
     int  n = 0;
@@ -196,11 +196,11 @@ static int render_uhex(struct lstr_alloc *a, PLstr to, unsigned long v)
         }
     }
 
-    rc = Lfx(a, to, (size_t)n);
+    rc = lstr_reserve(a, to, (size_t)n);
     if (rc != LSTR_OK) return rc;
     {
         int i;
-        for (i = 0; i < n; i++) to->pstr[i] = (unsigned char)buf[n - 1 - i];
+        for (i = 0; i < n; i++) to->data[i] = (unsigned char)buf[n - 1 - i];
     }
     to->len = (size_t)n;
     return LSTR_OK;
@@ -210,7 +210,7 @@ static int render_uhex(struct lstr_alloc *a, PLstr to, unsigned long v)
 /*  C2D / D2C                                                         */
 /* ------------------------------------------------------------------ */
 
-int Lc2d(struct lstr_alloc *a, PLstr to, const PLstr from)
+int lstr_c2d(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 {
     unsigned long v = 0;
     size_t i;
@@ -219,12 +219,12 @@ int Lc2d(struct lstr_alloc *a, PLstr to, const PLstr from)
     if (from->len > sizeof(unsigned long)) return LSTR_ERR_BADARG;
 
     for (i = 0; i < from->len; i++) {
-        v = (v << 8) | (unsigned long)from->pstr[i];
+        v = (v << 8) | (unsigned long)from->data[i];
     }
     return render_udec(a, to, v);
 }
 
-int Ld2c(struct lstr_alloc *a, PLstr to, const PLstr from)
+int lstr_d2c(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 {
     unsigned long v;
     int    rc;
@@ -240,13 +240,13 @@ int Ld2c(struct lstr_alloc *a, PLstr to, const PLstr from)
     tmp = v;
     do { n++; tmp >>= 8; } while (tmp != 0);
 
-    rc = Lfx(a, to, n);
+    rc = lstr_reserve(a, to, n);
     if (rc != LSTR_OK) return rc;
 
     {
         size_t i;
         for (i = 0; i < n; i++) {
-            to->pstr[n - 1 - i] = (unsigned char)(v & 0xFF);
+            to->data[n - 1 - i] = (unsigned char)(v & 0xFF);
             v >>= 8;
         }
     }
@@ -258,7 +258,7 @@ int Ld2c(struct lstr_alloc *a, PLstr to, const PLstr from)
 /*  D2X / X2D                                                         */
 /* ------------------------------------------------------------------ */
 
-int Ld2x(struct lstr_alloc *a, PLstr to, const PLstr from)
+int lstr_d2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 {
     unsigned long v;
     int rc;
@@ -269,7 +269,7 @@ int Ld2x(struct lstr_alloc *a, PLstr to, const PLstr from)
     return render_uhex(a, to, v);
 }
 
-int Lx2d(struct lstr_alloc *a, PLstr to, const PLstr from)
+int lstr_x2d(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 {
     unsigned long v;
     int rc;
@@ -284,7 +284,7 @@ int Lx2d(struct lstr_alloc *a, PLstr to, const PLstr from)
 /*  B2X / X2B                                                         */
 /* ------------------------------------------------------------------ */
 
-int Lb2x(struct lstr_alloc *a, PLstr to, const PLstr from)
+int lstr_b2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 {
     /* Binary string (0/1/blank) -> hex digits, 4 bits per hex digit.
      * Leading bits are left-padded to a multiple of 4. */
@@ -299,13 +299,13 @@ int Lb2x(struct lstr_alloc *a, PLstr to, const PLstr from)
 
     bits = 0;
     for (i = 0; i < from->len; i++) {
-        unsigned char c = from->pstr[i];
+        unsigned char c = from->data[i];
         if (c == ' ' || c == '\t') continue;
         if (c != '0' && c != '1') return LSTR_ERR_BADARG;
         bits++;
     }
     if (bits == 0) {
-        rc = Lfx(a, to, 0);
+        rc = lstr_reserve(a, to, 0);
         if (rc != LSTR_OK) return rc;
         to->len = 0;
         return LSTR_OK;
@@ -313,7 +313,7 @@ int Lb2x(struct lstr_alloc *a, PLstr to, const PLstr from)
 
     pad = (4 - (bits % 4)) % 4;
     out_len = (bits + pad) / 4;
-    rc = Lfx(a, to, out_len);
+    rc = lstr_reserve(a, to, out_len);
     if (rc != LSTR_OK) return rc;
 
     {
@@ -324,12 +324,12 @@ int Lb2x(struct lstr_alloc *a, PLstr to, const PLstr from)
         filled = pad;
 
         for (i = 0; i < from->len; i++) {
-            unsigned char c = from->pstr[i];
+            unsigned char c = from->data[i];
             if (c == ' ' || c == '\t') continue;
             nibble = (nibble << 1) | (unsigned)(c - '0');
             filled++;
             if ((filled & 3) == 0) {
-                to->pstr[j++] = nibble_to_hex(nibble);
+                to->data[j++] = nibble_to_hex(nibble);
                 nibble = 0;
             }
         }
@@ -338,7 +338,7 @@ int Lb2x(struct lstr_alloc *a, PLstr to, const PLstr from)
     return LSTR_OK;
 }
 
-int Lx2b(struct lstr_alloc *a, PLstr to, const PLstr from)
+int lstr_x2b(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 {
     /* Hex string -> binary bit string, 4 bits per hex digit. Blanks
      * between byte boundaries are allowed on input and discarded. */
@@ -350,24 +350,24 @@ int Lx2b(struct lstr_alloc *a, PLstr to, const PLstr from)
 
     nibbles = 0;
     for (i = 0; i < from->len; i++) {
-        unsigned char c = from->pstr[i];
+        unsigned char c = from->data[i];
         if (c == ' ' || c == '\t') continue;
         if (hex_to_nibble(c) < 0) return LSTR_ERR_BADARG;
         nibbles++;
     }
 
-    rc = Lfx(a, to, nibbles * 4);
+    rc = lstr_reserve(a, to, nibbles * 4);
     if (rc != LSTR_OK) return rc;
     to->len = 0;
 
     for (i = 0; i < from->len; i++) {
-        unsigned char c = from->pstr[i];
+        unsigned char c = from->data[i];
         int v;
         int k;
         if (c == ' ' || c == '\t') continue;
         v = hex_to_nibble(c);
         for (k = 3; k >= 0; k--) {
-            to->pstr[to->len++] =
+            to->data[to->len++] =
                 (unsigned char)('0' + ((v >> k) & 1));
         }
     }

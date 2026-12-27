@@ -3,17 +3,17 @@
 /*               delstr                                                */
 /*                                                                    */
 /*  Position arguments throughout this module are 1-based to match    */
-/*  REXX conventions. The destination Lstr must be distinct from any  */
-/*  input Lstr; the implementations do not handle aliasing.           */
+/*  REXX conventions. The destination lstr_t must be distinct from any  */
+/*  input lstr_t; the implementations do not handle aliasing.         */
 /*                                                                    */
 /*  (c) 2026 mvslovers                                                */
 /* ------------------------------------------------------------------ */
 
 #include <string.h>
 
-#include "lstring.h"
+#include "lstr.h"
 
-int Lsubstr(struct lstr_alloc *a, PLstr to, const PLstr from,
+int lstr_substr(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
             size_t start, size_t len, char pad)
 {
     size_t copy_n;
@@ -26,7 +26,7 @@ int Lsubstr(struct lstr_alloc *a, PLstr to, const PLstr from,
         len = (start <= from->len) ? from->len - start + 1 : 0;
     }
 
-    rc = Lfx(a, to, len);
+    rc = lstr_reserve(a, to, len);
     if (rc != LSTR_OK) return rc;
 
     if (len == 0) {
@@ -37,30 +37,30 @@ int Lsubstr(struct lstr_alloc *a, PLstr to, const PLstr from,
     if (start <= from->len) {
         copy_n = from->len - start + 1;
         if (copy_n > len) copy_n = len;
-        memcpy(to->pstr, from->pstr + start - 1, copy_n);
+        memcpy(to->data, from->data + start - 1, copy_n);
         if (copy_n < len) {
-            memset(to->pstr + copy_n, (unsigned char)pad, len - copy_n);
+            memset(to->data + copy_n, (unsigned char)pad, len - copy_n);
         }
     } else {
-        memset(to->pstr, (unsigned char)pad, len);
+        memset(to->data, (unsigned char)pad, len);
     }
     to->len = len;
     return LSTR_OK;
 }
 
-int Lleft(struct lstr_alloc *a, PLstr to, const PLstr from,
+int lstr_left(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
           size_t len, char pad)
 {
-    return Lsubstr(a, to, from, 1, len, pad);
+    return lstr_substr(a, to, from, 1, len, pad);
 }
 
-int Lright(struct lstr_alloc *a, PLstr to, const PLstr from,
+int lstr_right(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
            size_t len, char pad)
 {
     int rc;
 
     if (to == NULL || from == NULL) return LSTR_ERR_BADARG;
-    rc = Lfx(a, to, len);
+    rc = lstr_reserve(a, to, len);
     if (rc != LSTR_OK) return rc;
 
     if (len == 0) {
@@ -69,25 +69,25 @@ int Lright(struct lstr_alloc *a, PLstr to, const PLstr from,
     }
 
     if (from->len >= len) {
-        memcpy(to->pstr, from->pstr + (from->len - len), len);
+        memcpy(to->data, from->data + (from->len - len), len);
     } else {
         size_t pad_n = len - from->len;
-        memset(to->pstr, (unsigned char)pad, pad_n);
+        memset(to->data, (unsigned char)pad, pad_n);
         if (from->len > 0) {
-            memcpy(to->pstr + pad_n, from->pstr, from->len);
+            memcpy(to->data + pad_n, from->data, from->len);
         }
     }
     to->len = len;
     return LSTR_OK;
 }
 
-int Lcenter(struct lstr_alloc *a, PLstr to, const PLstr from,
+int lstr_center(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
             size_t len, char pad)
 {
     int rc;
 
     if (to == NULL || from == NULL) return LSTR_ERR_BADARG;
-    rc = Lfx(a, to, len);
+    rc = lstr_reserve(a, to, len);
     if (rc != LSTR_OK) return rc;
 
     if (len == 0) {
@@ -99,19 +99,19 @@ int Lcenter(struct lstr_alloc *a, PLstr to, const PLstr from,
         /* Truncate by dropping characters equally from both ends. */
         size_t excess    = from->len - len;
         size_t left_drop = excess / 2;
-        memcpy(to->pstr, from->pstr + left_drop, len);
+        memcpy(to->data, from->data + left_drop, len);
     } else {
         size_t total_pad = len - from->len;
         size_t left_pad  = total_pad / 2;
         size_t right_pad = total_pad - left_pad;
         if (left_pad > 0) {
-            memset(to->pstr, (unsigned char)pad, left_pad);
+            memset(to->data, (unsigned char)pad, left_pad);
         }
         if (from->len > 0) {
-            memcpy(to->pstr + left_pad, from->pstr, from->len);
+            memcpy(to->data + left_pad, from->data, from->len);
         }
         if (right_pad > 0) {
-            memset(to->pstr + left_pad + from->len,
+            memset(to->data + left_pad + from->len,
                    (unsigned char)pad, right_pad);
         }
     }
@@ -119,8 +119,8 @@ int Lcenter(struct lstr_alloc *a, PLstr to, const PLstr from,
     return LSTR_OK;
 }
 
-int Linsert(struct lstr_alloc *a, PLstr to, const PLstr ins,
-            const PLstr target, size_t pos, char pad)
+int lstr_insert(struct lstr_alloc *a, lstr_t *to, const lstr_t *ins,
+            const lstr_t *target, size_t pos, char pad)
 {
     /* Insert ins immediately after position pos (1-based) of target.
      * pos == 0  -> insert before the start.
@@ -145,28 +145,28 @@ int Linsert(struct lstr_alloc *a, PLstr to, const PLstr ins,
     }
 
     total = take_target + gap + ins->len + tail;
-    rc = Lfx(a, to, total);
+    rc = lstr_reserve(a, to, total);
     if (rc != LSTR_OK) return rc;
 
     if (take_target > 0) {
-        memcpy(to->pstr, target->pstr, take_target);
+        memcpy(to->data, target->data, take_target);
     }
     if (gap > 0) {
-        memset(to->pstr + take_target, (unsigned char)pad, gap);
+        memset(to->data + take_target, (unsigned char)pad, gap);
     }
     if (ins->len > 0) {
-        memcpy(to->pstr + take_target + gap, ins->pstr, ins->len);
+        memcpy(to->data + take_target + gap, ins->data, ins->len);
     }
     if (tail > 0) {
-        memcpy(to->pstr + take_target + gap + ins->len,
-               target->pstr + pos, tail);
+        memcpy(to->data + take_target + gap + ins->len,
+               target->data + pos, tail);
     }
     to->len = total;
     return LSTR_OK;
 }
 
-int Loverlay(struct lstr_alloc *a, PLstr to, const PLstr ins,
-             const PLstr target, size_t pos, char pad)
+int lstr_overlay(struct lstr_alloc *a, lstr_t *to, const lstr_t *ins,
+             const lstr_t *target, size_t pos, char pad)
 {
     /* Overlay ins on target starting at 1-based pos. Cells of target
      * outside the overlay are preserved; cells in the [pos .. pos +
@@ -183,23 +183,23 @@ int Loverlay(struct lstr_alloc *a, PLstr to, const PLstr ins,
     end        = pos - 1 + ins->len;
     result_len = (target->len > end) ? target->len : end;
 
-    rc = Lfx(a, to, result_len);
+    rc = lstr_reserve(a, to, result_len);
     if (rc != LSTR_OK) return rc;
 
     if (result_len > 0) {
-        memset(to->pstr, (unsigned char)pad, result_len);
+        memset(to->data, (unsigned char)pad, result_len);
     }
     if (target->len > 0) {
-        memcpy(to->pstr, target->pstr, target->len);
+        memcpy(to->data, target->data, target->len);
     }
     if (ins->len > 0) {
-        memcpy(to->pstr + pos - 1, ins->pstr, ins->len);
+        memcpy(to->data + pos - 1, ins->data, ins->len);
     }
     to->len = result_len;
     return LSTR_OK;
 }
 
-int Ldelstr(struct lstr_alloc *a, PLstr to, const PLstr from,
+int lstr_delstr(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
             size_t start, size_t len)
 {
     size_t before_len;
@@ -212,7 +212,7 @@ int Ldelstr(struct lstr_alloc *a, PLstr to, const PLstr from,
         return LSTR_ERR_BADARG;
 
     if (start > from->len) {
-        return Lstrcpy(a, to, from);
+        return lstr_copy(a, to, from);
     }
 
     before_len = start - 1;
@@ -225,14 +225,14 @@ int Ldelstr(struct lstr_alloc *a, PLstr to, const PLstr from,
     }
     total = before_len + after_len;
 
-    rc = Lfx(a, to, total);
+    rc = lstr_reserve(a, to, total);
     if (rc != LSTR_OK) return rc;
 
     if (before_len > 0) {
-        memcpy(to->pstr, from->pstr, before_len);
+        memcpy(to->data, from->data, before_len);
     }
     if (after_len > 0) {
-        memcpy(to->pstr + before_len, from->pstr + after_start, after_len);
+        memcpy(to->data + before_len, from->data + after_start, after_len);
     }
     to->len = total;
     return LSTR_OK;

@@ -15,7 +15,7 @@ libc370 = "2.4.1"
 [lib]
 name = "lstring370"
 sources = ["src/lstr#*.c"]
-headers = ["include/lstring.h", "include/lstralloc.h"]
+headers = ["include/lstr.h", "include/lstralloc.h"]
 
 [tests]
 rent = false
