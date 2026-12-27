@@ -82,7 +82,7 @@ int lstr_append(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
     asm("LSTRAPPD");
 
 /* Translate s to upper / lower case in place, EBCDIC-aware via
- * <ctype.h> from crent370. Both are no-ops when len == 0. */
+ * <ctype.h> from libc370. Both are no-ops when len == 0. */
 void lstr_upper(lstr_t *s)
     asm("LSTRUPPR");
 void lstr_lower(lstr_t *s)
@@ -127,7 +127,7 @@ int lstr_delstr(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
 /*  Words are maximal runs of non-whitespace separated by one or      */
 /*  more whitespace characters. Whitespace classification uses        */
 /*  isspace() from <ctype.h>, so the rules are EBCDIC-correct on      */
-/*  MVS via crent370. Word indices are 1-based.                       */
+/*  MVS via libc370. Word indices are 1-based.                        */
 /* ================================================================== */
 
 int lstr_word(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
