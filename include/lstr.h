@@ -259,9 +259,8 @@ size_t lstr_countstr(const lstr_t *needle, const lstr_t *haystack)
 /*  B2X / X2B   binary bits <-> hex digits                            */
 /*                                                                    */
 /*  Numeric conversions (C2D/D2C/D2X/X2D) use 'long' as the           */
-/*  intermediate integer and are bounded by sizeof(long). The         */
-/*  rexx370 arithmetic engine (WP-20) will layer arbitrary-precision  */
-/*  variants on top when needed.                                      */
+/*  intermediate integer and are bounded by sizeof(long); there is no */
+/*  arbitrary-precision arithmetic in this library.                   */
 /* ================================================================== */
 
 int lstr_c2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
@@ -284,11 +283,9 @@ int lstr_x2b(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 /* ================================================================== */
 /*  Output (lstr#fmt.c)                                               */
 /*                                                                    */
-/*  NOTE: the REXX FORMAT() built-in is deliberately                  */
-/*  NOT part of lstring370. It depends on the NUMERIC DIGITS/FORM     */
-/*  settings of the running REXX environment and belongs in the       */
-/*  rexx370 arithmetic engine (WP-20), where the per-environment      */
-/*  wkbi_digits / wkbi_form context is available.                     */
+/*  NOTE: the REXX FORMAT() built-in is deliberately NOT part of      */
+/*  lstring370. Its result depends on the NUMERIC DIGITS/FORM         */
+/*  settings of the caller, which the library does not know.          */
 /* ================================================================== */
 
 /* Write the contents of s to stream. Returns the number of bytes
