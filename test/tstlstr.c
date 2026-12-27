@@ -833,22 +833,6 @@ static void test_b2x_x2b(void)
 /*  lstr#fmt.c tests                                                  */
 /* ------------------------------------------------------------------ */
 
-/* A temporary file that can be written and read back.  On MVS not
-   tmpfile(): libc370 opens it "wb", which refuses the read-back
-   (libc370#395), and a closed &&TMP data set cannot be reopened.  On
-   the host tmpfile() is the portable way (tmpnam is deprecated there). */
-static FILE *open_scratch(void)
-{
-#ifdef __MVS__
-    char fn[FILENAME_MAX];
-
-    if (tmpnam(fn) == NULL) return NULL;
-    return fopen(fn, "wb+");
-#else
-    return tmpfile();
-#endif
-}
-
 static void test_lprint(void)
 {
     struct lstr_alloc *a = lstr_default_alloc();
@@ -863,7 +847,7 @@ static void test_lprint(void)
     lstr_init(&s);
     lstr_set_cstr(a, &s, "hello world");
 
-    fp = open_scratch();
+    fp = tmpfile();
     if (fp == NULL) {
         CHECK(0, "temporary file available");
         lstr_free(a, &s);
