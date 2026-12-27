@@ -61,6 +61,7 @@ int lstr_c2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
     int    rc;
 
     if (to == NULL || from == NULL) return LSTR_ERR_BADARG;
+    if (from->len > (size_t)-1 / 2) return LSTR_ERR_NOMEM;
     rc = lstr_reserve(a, to, from->len * 2);
     if (rc != LSTR_OK) return rc;
 
@@ -312,7 +313,7 @@ int lstr_b2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
     }
 
     pad = (4 - (bits % 4)) % 4;
-    out_len = (bits + pad) / 4;
+    out_len = bits / 4 + (pad != 0);    /* bits + pad could wrap */
     rc = lstr_reserve(a, to, out_len);
     if (rc != LSTR_OK) return rc;
 
@@ -356,6 +357,7 @@ int lstr_x2b(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
         nibbles++;
     }
 
+    if (nibbles > (size_t)-1 / 4) return LSTR_ERR_NOMEM;
     rc = lstr_reserve(a, to, nibbles * 4);
     if (rc != LSTR_OK) return rc;
     to->len = 0;

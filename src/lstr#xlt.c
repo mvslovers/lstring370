@@ -95,21 +95,41 @@ int lstr_strip(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
     return LSTR_OK;
 }
 
+/* Count the words of s and the characters in them. */
+static void count_words(const lstr_t *s, size_t *words, size_t *chars)
+{
+    size_t i;
+
+    *words = 0;
+    *chars = 0;
+    for (i = 0; i < s->len; i++) {
+        if (isspace(s->data[i])) continue;
+        if (i == 0 || isspace(s->data[i - 1])) (*words)++;
+        (*chars)++;
+    }
+}
+
 int lstr_space(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
            size_t n, char pad)
 {
     size_t i;
-    size_t out_cap;
+    size_t words;
+    size_t total;         /* first the characters of all words */
     int    rc;
     int    first_word = 1;
     unsigned char padb = (unsigned char)pad;
 
     if (to == NULL || from == NULL) return LSTR_ERR_BADARG;
 
-    /* Upper bound on output length: every original byte plus one
-     * potential separator. Grow to that and shrink via to->len. */
-    out_cap = from->len + (from->len / 2 + 1) * n + n;
-    rc = lstr_reserve(a, to, out_cap);
+    /* Size the result from the number of words. An upper bound taken
+     * from from->len can wrap although the result is small, as with
+     * one word and a large n. */
+    count_words(from, &words, &total);
+    if (words > 1) {
+        if (n > ((size_t)-1 - total) / (words - 1)) return LSTR_ERR_NOMEM;
+        total += (words - 1) * n;
+    }
+    rc = lstr_reserve(a, to, total);
     if (rc != LSTR_OK) return rc;
 
     to->len = 0;
@@ -150,6 +170,7 @@ int lstr_copies(struct lstr_alloc *a, lstr_t *to, const lstr_t *from, size_t n)
         return LSTR_OK;
     }
 
+    if (n > (size_t)-1 / from->len) return LSTR_ERR_NOMEM;
     total = from->len * n;
     rc = lstr_reserve(a, to, total);
     if (rc != LSTR_OK) return rc;
@@ -207,7 +228,10 @@ int lstr_changestr(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
     if (hits == 0) return lstr_copy(a, to, from);
 
     /* new_total = from->len - hits*old->len + hits*new->len */
-    total = from->len - hits * old_str->len + hits * new_str->len;
+    total = from->len - hits * old_str->len;
+    if (new_str->len > 0 && hits > ((size_t)-1 - total) / new_str->len)
+        return LSTR_ERR_NOMEM;
+    total += hits * new_str->len;
     rc = lstr_reserve(a, to, total);
     if (rc != LSTR_OK) return rc;
 

@@ -31,9 +31,29 @@ There is no compatibility header.
   record has three fields: `data`, `len` and `cap`. A program that needs a
   type tag keeps it in a structure of its own.
 
+### Fixed
+
+Each of these was also present in `v1.0.0-dev`.
+
+- A result that does not fit is rejected with `LSTR_ERR_NOMEM`, and the
+  target string stays as it was. The limit is the largest power of two in
+  `size_t`, 2 GB on MVS. Before, `lstr_reserve` did not return for a
+  larger size, and with it every function that sizes its result that way,
+  such as `lstr_right` with `LSTR_REST` as the length.
+- A size whose sum or product exceeded `size_t` wrapped around to a small
+  value, so that `lstr_copies`, `lstr_insert`, `lstr_overlay` and
+  `lstr_space` could write outside the target buffer for a large count or
+  position. The same arithmetic is now checked in `lstr_changestr`,
+  `lstr_c2x`, `lstr_x2b`, `lstr_append` and `lstr_append_cstr`.
+- `lstr_delstr` returned a wrong result for a length just below
+  `LSTR_REST`.
+
 ### Not changed
 
-- The behaviour of the functions.
+- The behaviour of the functions for results that fit, apart from
+  `lstr_delstr` above. `lstr_space` now asks for the size of its result
+  and no longer for an upper bound, so it allocates less, and nothing at
+  all for a result of length 0 in a new string.
 - The allocator interface `struct lstr_alloc`, which stays the first
   argument of every function that takes it.
 - `LSTR_OK`, `LSTR_ERR_NOMEM`, `LSTR_ERR_BADARG` and `LSTR_REST`.

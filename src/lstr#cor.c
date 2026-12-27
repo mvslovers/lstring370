@@ -55,6 +55,11 @@ struct lstr_alloc *lstr_default_alloc(void)
  * strings, large enough to avoid a regrow on the very next byte. */
 #define LSTR_MIN_CAPACITY 16
 
+/* The largest capacity round_capacity() can reach by doubling: the
+ * largest power of two in size_t, 2 GB on MVS. Above it the doubling
+ * wraps to 0 and never gets there. */
+#define LSTR_MAX_CAPACITY (((size_t)-1 >> 1) + 1)
+
 static size_t round_capacity(size_t need)
 {
     size_t cap = LSTR_MIN_CAPACITY;
@@ -71,6 +76,7 @@ int lstr_reserve(struct lstr_alloc *a, lstr_t *s, size_t need)
 
     if (a == NULL || s == NULL) return LSTR_ERR_BADARG;
     if (need <= s->cap) return LSTR_OK;
+    if (need > LSTR_MAX_CAPACITY) return LSTR_ERR_NOMEM;
 
     new_cap = round_capacity(need);
     new_buf = (unsigned char *)(*a->alloc)(new_cap, a->ctx);
@@ -135,6 +141,7 @@ int lstr_append_cstr(struct lstr_alloc *a, lstr_t *s, const char *src)
     if (s == NULL || src == NULL) return LSTR_ERR_BADARG;
     n = strlen(src);
     if (n == 0) return LSTR_OK;
+    if (n > (size_t)-1 - s->len) return LSTR_ERR_NOMEM;
     rc = lstr_reserve(a, s, s->len + n);
     if (rc != LSTR_OK) return rc;
     memcpy(s->data + s->len, src, n);
@@ -148,6 +155,7 @@ int lstr_append(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
 
     if (to == NULL || from == NULL) return LSTR_ERR_BADARG;
     if (from->len == 0) return LSTR_OK;
+    if (from->len > (size_t)-1 - to->len) return LSTR_ERR_NOMEM;
     rc = lstr_reserve(a, to, to->len + from->len);
     if (rc != LSTR_OK) return rc;
     memcpy(to->data + to->len, from->data, from->len);
