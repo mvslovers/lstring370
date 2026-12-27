@@ -4,7 +4,7 @@ All notable changes to lstring370 are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
-## [1.0.0]
+## [1.0.0] - 2026-12-27
 
 First release of lstring370, a reentrant string library with a pluggable
 allocator for MVS 3.8j. Before it there was only the pre-release
