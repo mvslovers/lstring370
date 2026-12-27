@@ -36,7 +36,8 @@ typedef struct lstr  lstr_t;
 /* ================================================================== */
 
 #define LSTR_OK              0
-#define LSTR_ERR_NOMEM      20  /* allocator returned NULL          */
+#define LSTR_ERR_NOMEM      20  /* allocator returned NULL, or the  */
+                                /* result is too large for size_t   */
 #define LSTR_ERR_BADARG     21  /* NULL pointer where non-NULL req  */
 
 /* ================================================================== */
@@ -55,7 +56,10 @@ typedef struct lstr  lstr_t;
 
 /* Ensure s has at least 'need' bytes of capacity. Grows by doubling
  * with a minimum of 16 bytes. On growth, existing content (up to
- * s->len bytes) is preserved. Returns LSTR_OK or LSTR_ERR_NOMEM. */
+ * s->len bytes) is preserved. Returns LSTR_OK or LSTR_ERR_NOMEM.
+ * The doubling ends at the largest power of two in size_t (2 GB on
+ * MVS): a larger 'need' is LSTR_ERR_NOMEM, and the allocator is not
+ * called. The same holds for every function that returns a string. */
 int lstr_reserve(struct lstr_alloc *a, lstr_t *s, size_t need)
     asm("LSTRRESV");
 

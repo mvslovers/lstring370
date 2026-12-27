@@ -332,6 +332,12 @@ static void test_delstr(void)
     CHECK(lstr_eq_cstr(&t, "abcdefghij"),
           "lstr_delstr past end leaves string unchanged");
 
+    /* start - 1 + len wraps here; the result still fits. */
+    lstr_set_cstr(a, &s, "abcdef");
+    CHECK(lstr_delstr(a, &t, &s, 3, (size_t)-2) == LSTR_OK &&
+          lstr_eq_cstr(&t, "ab"),
+          "lstr_delstr with a length just below LSTR_REST");
+
     lstr_free(a, &s); lstr_free(a, &t);
 }
 
@@ -611,6 +617,19 @@ static void test_strip_space(void)
     lstr_space(a, &t, &s, 0, '-');
     CHECK(lstr_eq_cstr(&t, "thequickbrownfox"),
           "lstr_space n=0 joins words");
+
+    /* One word has no separator, so n does not matter, however large. */
+    lstr_set_cstr(a, &s, "abcdef");
+    CHECK(lstr_space(a, &t, &s, (size_t)-1 / 5 + 1, ' ') == LSTR_OK &&
+          lstr_eq_cstr(&t, "abcdef"),
+          "lstr_space: one word with a large n");
+    lstr_set_cstr(a, &s, "  abcdef  ");
+    CHECK(lstr_space(a, &t, &s, (size_t)-1, ' ') == LSTR_OK &&
+          lstr_eq_cstr(&t, "abcdef"),
+          "lstr_space: one word with n = SIZE_MAX");
+    lstr_set_cstr(a, &s, "   ");
+    CHECK(lstr_space(a, &t, &s, (size_t)-1, ' ') == LSTR_OK && t.len == 0,
+          "lstr_space: no word with n = SIZE_MAX");
 
     lstr_free(a, &s); lstr_free(a, &t);
 }
@@ -893,6 +912,258 @@ static void test_bad_args(void)
 }
 
 /* ------------------------------------------------------------------ */
+/*  Sizes that do not fit, and an allocator that fails                */
+/* ------------------------------------------------------------------ */
+
+/* Written relative to size_t, so that host and MVS check the same:
+ * OVER_CAP is the first size above the largest power of two, on MVS
+ * 0x80000001. */
+#define SIZE_HUGE   ((size_t)-1)
+#define OVER_CAP    (SIZE_HUGE / 2 + 2)
+
+/* The target of a call that must fail, as it was before the call. */
+struct kept {
+    unsigned char *data;
+    size_t         cap;
+    int            allocs;
+};
+
+static void keep(const lstr_t *t, const struct track_state *st,
+                 struct kept *k)
+{
+    k->data   = t->data;
+    k->cap    = t->cap;
+    k->allocs = st->alloc_calls;
+}
+
+static int is_kept(const lstr_t *t, const struct track_state *st,
+                   const struct kept *k)
+{
+    return t->data == k->data && t->cap == k->cap &&
+           lstr_eq_cstr(t, "keep") && st->alloc_calls == k->allocs;
+}
+
+/* The call returns LSTR_ERR_NOMEM, does not reach the allocator and
+ * leaves the target t alone. */
+#define CHECK_TOO_BIG(call, msg) \
+    CHECK((call) == LSTR_ERR_NOMEM && is_kept(&t, &st, &k), msg)
+
+static void test_size_overflow(void)
+{
+    struct track_state st;
+    struct lstr_alloc  alloc;
+    struct kept        k;
+    lstr_t ab, abc, xy, words, t;
+
+    printf("\n--- Test: sizes that do not fit in size_t ---\n");
+
+    st.alloc_calls   = 0;
+    st.dealloc_calls = 0;
+    st.bytes_live    = 0;
+
+    /* This allocator succeeds: a size that wrapped around to a small
+     * value must not pass as a failed allocation. */
+    alloc.alloc   = track_alloc;
+    alloc.dealloc = track_dealloc;
+    alloc.ctx     = &st;
+
+    lstr_init(&ab);    lstr_init(&abc); lstr_init(&xy);
+    lstr_init(&words); lstr_init(&t);
+    lstr_set_cstr(&alloc, &ab, "ab");
+    lstr_set_cstr(&alloc, &abc, "abc");
+    lstr_set_cstr(&alloc, &xy, "xy");
+    lstr_set_cstr(&alloc, &words, "a b c");
+    lstr_set_cstr(&alloc, &t, "keep");
+    keep(&t, &st, &k);
+
+    CHECK_TOO_BIG(lstr_reserve(&alloc, &t, OVER_CAP),
+                  "lstr_reserve above the largest power of two");
+    CHECK_TOO_BIG(lstr_reserve(&alloc, &t, SIZE_HUGE),
+                  "lstr_reserve of SIZE_MAX");
+    CHECK_TOO_BIG(lstr_right(&alloc, &t, &ab, LSTR_REST, ' '),
+                  "lstr_right with LSTR_REST as length");
+    CHECK_TOO_BIG(lstr_copies(&alloc, &t, &ab, SIZE_HUGE / 2 + 9),
+                  "lstr_copies: length times count wraps");
+    CHECK_TOO_BIG(lstr_insert(&alloc, &t, &xy, &abc, SIZE_HUGE, ' '),
+                  "lstr_insert: position plus length wraps");
+    CHECK_TOO_BIG(lstr_overlay(&alloc, &t, &xy, &abc, SIZE_HUGE, ' '),
+                  "lstr_overlay: position plus length wraps");
+    CHECK_TOO_BIG(lstr_space(&alloc, &t, &words, OVER_CAP, ' '),
+                  "lstr_space: separators times n wraps");
+
+    lstr_free(&alloc, &ab);    lstr_free(&alloc, &abc);
+    lstr_free(&alloc, &xy);    lstr_free(&alloc, &words);
+    lstr_free(&alloc, &t);
+}
+
+/* These overflows need strings longer than a test can allocate, so
+ * the records claim a length their buffers do not have. The call has
+ * to be rejected before it looks at the data. */
+static void test_length_overflow(void)
+{
+    struct track_state st;
+    struct lstr_alloc  alloc;
+    char   buf[] = "....keep";
+    char   two[] = "aa";
+    char   one[] = "a";
+    lstr_t t, from, old_str, new_str;
+
+    printf("\n--- Test: string lengths whose sum or product wraps ---\n");
+
+    st.alloc_calls   = 0;
+    st.dealloc_calls = 0;
+    st.bytes_live    = 0;
+
+    alloc.alloc   = track_alloc;
+    alloc.dealloc = track_dealloc;
+    alloc.ctx     = &st;
+
+    t.data = (unsigned char *)buf + 4;
+    t.len  = SIZE_HUGE - 1;
+    t.cap  = SIZE_HUGE - 1;
+    from.data = (unsigned char *)two;
+    from.len  = 2;
+    from.cap  = 2;
+
+    CHECK(lstr_append(&alloc, &t, &from) == LSTR_ERR_NOMEM &&
+          t.len == SIZE_HUGE - 1 && t.cap == SIZE_HUGE - 1 &&
+          memcmp(buf, "....keep", 8) == 0,
+          "lstr_append: the two lengths wrap");
+    CHECK(lstr_append_cstr(&alloc, &t, "aa") == LSTR_ERR_NOMEM &&
+          t.len == SIZE_HUGE - 1 && t.cap == SIZE_HUGE - 1 &&
+          memcmp(buf, "....keep", 8) == 0,
+          "lstr_append_cstr: the two lengths wrap");
+
+    lstr_init(&t);
+    from.len = OVER_CAP;
+    CHECK(lstr_c2x(&alloc, &t, &from) == LSTR_ERR_NOMEM &&
+          t.data == NULL && t.len == 0 && t.cap == 0 &&
+          st.alloc_calls == 0,
+          "lstr_c2x: twice the length wraps");
+
+    from.len     = 2;
+    old_str.data = (unsigned char *)one;
+    old_str.len  = 1;
+    old_str.cap  = 1;
+    new_str.data = (unsigned char *)one;
+    new_str.len  = SIZE_HUGE / 2 + 1;
+    new_str.cap  = new_str.len;
+    CHECK(lstr_changestr(&alloc, &t, &from, &old_str, &new_str)
+              == LSTR_ERR_NOMEM &&
+          t.data == NULL && t.len == 0 && t.cap == 0 &&
+          st.alloc_calls == 0,
+          "lstr_changestr: matches times new length wraps");
+}
+
+/* An allocator that never has memory. */
+struct fail_state {
+    int    alloc_calls;
+    int    dealloc_calls;
+    size_t last_size;
+};
+
+static void *fail_alloc(size_t size, void *ctx)
+{
+    struct fail_state *st = (struct fail_state *)ctx;
+    st->alloc_calls++;
+    st->last_size = size;
+    return NULL;
+}
+
+static void fail_dealloc(void *ptr, size_t size, void *ctx)
+{
+    struct fail_state *st = (struct fail_state *)ctx;
+    (void)ptr;
+    (void)size;
+    st->dealloc_calls++;
+}
+
+/* The target has room for one byte, so every result below needs the
+ * allocator. */
+#define CHECK_NOMEM(call, msg) \
+    CHECK((call) == LSTR_ERR_NOMEM && t.data == &room && t.len == 1 && \
+          t.cap == 1 && room == 'k', msg)
+
+static void test_alloc_failure(void)
+{
+    struct lstr_alloc *a = lstr_default_alloc();
+    struct fail_state  st;
+    struct lstr_alloc  alloc;
+    unsigned char      room = 'k';
+    lstr_t s, num, hex, bits, old_str, new_str, t;
+
+    printf("\n--- Test: the allocator returns NULL ---\n");
+
+    st.alloc_calls   = 0;
+    st.dealloc_calls = 0;
+    st.last_size     = 0;
+
+    alloc.alloc   = fail_alloc;
+    alloc.dealloc = fail_dealloc;
+    alloc.ctx     = &st;
+
+    t.data = &room;
+    t.len  = 1;
+    t.cap  = 1;
+
+    lstr_init(&s);       lstr_init(&num);     lstr_init(&hex);
+    lstr_init(&bits);    lstr_init(&old_str); lstr_init(&new_str);
+    lstr_set_cstr(a, &s, "one two three");
+    lstr_set_cstr(a, &num, "65535");
+    lstr_set_cstr(a, &hex, "C1C2");
+    lstr_set_cstr(a, &bits, "11000001");
+    lstr_set_cstr(a, &old_str, "o");
+    lstr_set_cstr(a, &new_str, "00");
+
+    /* The largest capacity is still asked for, one byte more is not. */
+    CHECK_NOMEM(lstr_reserve(&alloc, &t, SIZE_HUGE / 2 + 1),
+                "lstr_reserve of the largest power of two");
+    CHECK(st.alloc_calls == 1 && st.last_size == SIZE_HUGE / 2 + 1,
+          "  asks the allocator for that size");
+    CHECK_NOMEM(lstr_reserve(&alloc, &t, OVER_CAP),
+                "lstr_reserve of one byte more");
+    CHECK(st.alloc_calls == 1, "  does not call the allocator");
+
+    CHECK_NOMEM(lstr_reserve(&alloc, &t, 2), "lstr_reserve");
+    CHECK_NOMEM(lstr_set_cstr(&alloc, &t, "abc"), "lstr_set_cstr");
+    CHECK_NOMEM(lstr_copy(&alloc, &t, &s), "lstr_copy");
+    CHECK_NOMEM(lstr_append_cstr(&alloc, &t, "abc"), "lstr_append_cstr");
+    CHECK_NOMEM(lstr_append(&alloc, &t, &s), "lstr_append");
+    CHECK_NOMEM(lstr_substr(&alloc, &t, &s, 1, 5, ' '), "lstr_substr");
+    CHECK_NOMEM(lstr_left(&alloc, &t, &s, 5, ' '), "lstr_left");
+    CHECK_NOMEM(lstr_right(&alloc, &t, &s, 5, ' '), "lstr_right");
+    CHECK_NOMEM(lstr_center(&alloc, &t, &s, 5, ' '), "lstr_center");
+    CHECK_NOMEM(lstr_insert(&alloc, &t, &s, &s, 1, ' '), "lstr_insert");
+    CHECK_NOMEM(lstr_overlay(&alloc, &t, &s, &s, 1, ' '), "lstr_overlay");
+    CHECK_NOMEM(lstr_delstr(&alloc, &t, &s, 3, 2), "lstr_delstr");
+    CHECK_NOMEM(lstr_word(&alloc, &t, &s, 2), "lstr_word");
+    CHECK_NOMEM(lstr_subword(&alloc, &t, &s, 2, 1), "lstr_subword");
+    CHECK_NOMEM(lstr_delword(&alloc, &t, &s, 2, 1), "lstr_delword");
+    CHECK_NOMEM(lstr_translate(&alloc, &t, &s, NULL, NULL, ' '),
+                "lstr_translate");
+    CHECK_NOMEM(lstr_strip(&alloc, &t, &s, LSTR_STRIP_BOTH, ' '),
+                "lstr_strip");
+    CHECK_NOMEM(lstr_space(&alloc, &t, &s, 1, ' '), "lstr_space");
+    CHECK_NOMEM(lstr_copies(&alloc, &t, &s, 2), "lstr_copies");
+    CHECK_NOMEM(lstr_reverse(&alloc, &t, &s), "lstr_reverse");
+    CHECK_NOMEM(lstr_changestr(&alloc, &t, &s, &old_str, &new_str),
+                "lstr_changestr");
+    CHECK_NOMEM(lstr_c2x(&alloc, &t, &s), "lstr_c2x");
+    CHECK_NOMEM(lstr_x2c(&alloc, &t, &hex), "lstr_x2c");
+    CHECK_NOMEM(lstr_c2d(&alloc, &t, &old_str), "lstr_c2d");
+    CHECK_NOMEM(lstr_d2c(&alloc, &t, &num), "lstr_d2c");
+    CHECK_NOMEM(lstr_d2x(&alloc, &t, &num), "lstr_d2x");
+    CHECK_NOMEM(lstr_x2d(&alloc, &t, &hex), "lstr_x2d");
+    CHECK_NOMEM(lstr_b2x(&alloc, &t, &bits), "lstr_b2x");
+    CHECK_NOMEM(lstr_x2b(&alloc, &t, &hex), "lstr_x2b");
+
+    CHECK(st.dealloc_calls == 0, "no buffer was released");
+
+    lstr_free(a, &s);       lstr_free(a, &num);     lstr_free(a, &hex);
+    lstr_free(a, &bits);    lstr_free(a, &old_str); lstr_free(a, &new_str);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Main                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -927,6 +1198,9 @@ int main(void)
     test_b2x_x2b();
     test_lprint();
     test_bad_args();
+    test_alloc_failure();
+    test_size_overflow();
+    test_length_overflow();
 
     printf("\n=== Results: %d/%d passed",
            tests_passed, tests_run);
