@@ -8,7 +8,7 @@
 /*                                                                    */
 /*  Hex / digit classification and conversion use <ctype.h> helpers   */
 /*  plus arithmetic differences against character literals so the     */
-/*  code is EBCDIC-correct via crent370 on MVS.                       */
+/*  code is EBCDIC-correct via libc370 on MVS.                        */
 /*                                                                    */
 /*  Numeric conversions use long as the intermediate integer; values  */
 /*  beyond LONG_MAX produce LSTR_ERR_BADARG.                          */

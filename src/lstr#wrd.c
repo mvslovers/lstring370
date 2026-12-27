@@ -4,7 +4,7 @@
 /*  A "word" is a maximal run of non-whitespace bytes. Runs of        */
 /*  whitespace separate words; leading and trailing whitespace are    */
 /*  ignored. Whitespace is whatever isspace() recognises, so the      */
-/*  rules are EBCDIC-correct on MVS via crent370.                     */
+/*  rules are EBCDIC-correct on MVS via libc370.                      */
 /*                                                                    */
 /*  Word indices are 1-based to match REXX semantics.                 */
 /*                                                                    */
