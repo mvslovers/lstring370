@@ -13,7 +13,10 @@ subsystem with:
 
 - No global state — the allocator is passed as a parameter
 - No `Lerror` callback — errors via return codes
-- No REXX type caching — `type` is always `LSTRING_TY`
+- No REXX type caching — `lstr_t` has no type field; a consumer that
+  wants one keeps it in its own wrapper
+- Its own API prefix `lstr_`; none of BREXX's names, no compatibility
+  header
 - EBCDIC-safe via `<ctype.h>` from libc370
 
 ## Build system
@@ -43,11 +46,12 @@ subsystem with:
 ## File naming convention
 
 Source files use `lstr#xxxx.c` (mapping to PDS member `LSTR#XXXX`).
-Headers use plain names in `include/`.
+Headers use plain names in `include/`: `lstr.h` (the API) and
+`lstralloc.h` (the allocator interface).
 
 | Source            | PDS member | Functions |
 |-------------------|------------|-----------|
-| `lstr#cor.c`      | `LSTR#COR` | core: `Lfx`, `Lscpy`, `Lstrcpy`, `Lcat`, `Lstrcat`, `Lfree`, `Lupper`, `Llower` |
+| `lstr#cor.c`      | `LSTR#COR` | core: `lstr_reserve`, `lstr_set_cstr`, `lstr_copy`, `lstr_append_cstr`, `lstr_append`, `lstr_free`, `lstr_upper`, `lstr_lower` |
 | `lstr#sub.c`      | `LSTR#SUB` | substring/position |
 | `lstr#wrd.c`      | `LSTR#WRD` | word operations |
 | `lstr#srch.c`     | `LSTR#SRCH` | search/compare |
@@ -58,14 +62,15 @@ Headers use plain names in `include/`.
 ## Cardinal rules
 
 1. **No globals.** Every function takes the allocator (or a
-   pre-allocated `Lstr`) as a parameter. The allocator pointer is
+   pre-allocated `lstr_t`) as a parameter. The allocator pointer is
    never stored in a `static` variable. Multiple consumers with
    different allocators must be able to use the library from the
    same address space.
 
 2. **Allocator only via `lstr_alloc`.** `lstr#cor.c` is the only
    place where `(*alloc->alloc)(...)` and `(*alloc->dealloc)(...)`
-   are called. Everything else routes through `Lfx` / `Lfree`.
+   are called. Everything else routes through `lstr_reserve` /
+   `lstr_free`.
 
 3. **No POSIX, no dynamic linking.** Strict 24-bit. No `mmap`,
    no `pthread`, no `fork`. No standard Unix paths.
@@ -77,18 +82,22 @@ Headers use plain names in `include/`.
    `toupper`, `tolower` from `<ctype.h>`. Never compare against
    raw byte values like `0x41` for `'A'`.
 
-6. **Function-name 8-char collisions.** `c2asm370` truncates
-   external C symbols to 8 characters, replacing `_` with `@`.
-   Public function names must produce unique 8-char asm names,
-   or use `asm("ALIAS")` aliases in the header.
+6. **Every public function has an `asm()` alias.** cc370 cuts an
+   external C symbol to 8 characters and turns `_` into `@`, so
+   `lstr_substr` and `lstr_subword` would both become `LSTR@SUB` and
+   as370 rejects the duplicate.
 
-   The convention here is `Lxxxx` (capital L + lowercase verb,
-   ≤7 chars) — naturally unique under the 8-char rule:
-   `Lfx`, `Lscpy`, `Lstrcpy`, `Lcat`, `Lstrcat`, `Lfree`,
-   `Lupper`, `Llower`, `Lsubstr`, `Lword`, `Lpos`, `Lc2x`, …
+   Public names are `lstr_` plus a lowercase verb; the external name is
+   `LSTR` plus up to four characters, declared in `include/lstr.h`:
 
-   `Lstrcpy` is 8 chars exactly, fine. `Lstrcat` likewise. If a
-   future name would collide, add an `asm()` alias in `lstring.h`.
+   ```c
+   size_t lstr_words(const lstr_t *s)
+       asm("LSTRWRDS");
+   ```
+
+   Every new public function gets its alias with the declaration,
+   unique among the aliases already there. This also leaves the default
+   `LSTR@xxx` names free for consumers.
 
 7. **No comments mentioning AI tools.** English comments,
    describe the *why* not the *what*.

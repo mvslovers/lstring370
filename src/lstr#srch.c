@@ -3,16 +3,16 @@
 /*                                                                    */
 /*  All positions are 1-based to match REXX conventions. A return     */
 /*  value of 0 means "not found" (or "every char matched" for         */
-/*  Lverify).                                                         */
+/*  lstr_verify).                                                     */
 /*                                                                    */
 /*  (c) 2026 mvslovers                                                */
 /* ------------------------------------------------------------------ */
 
 #include <string.h>
 
-#include "lstring.h"
+#include "lstr.h"
 
-size_t Lpos(const PLstr needle, const PLstr haystack, size_t start)
+size_t lstr_pos(const lstr_t *needle, const lstr_t *haystack, size_t start)
 {
     size_t i;
     size_t last;
@@ -26,20 +26,20 @@ size_t Lpos(const PLstr needle, const PLstr haystack, size_t start)
 
     last = haystack->len - needle->len;
     for (i = start - 1; i <= last; i++) {
-        if (haystack->pstr[i] == needle->pstr[0] &&
-            memcmp(haystack->pstr + i, needle->pstr, needle->len) == 0) {
+        if (haystack->data[i] == needle->data[0] &&
+            memcmp(haystack->data + i, needle->data, needle->len) == 0) {
             return i + 1;
         }
     }
     return 0;
 }
 
-size_t Lindex(const PLstr needle, const PLstr haystack, size_t start)
+size_t lstr_index(const lstr_t *needle, const lstr_t *haystack, size_t start)
 {
-    return Lpos(needle, haystack, start);
+    return lstr_pos(needle, haystack, start);
 }
 
-size_t Llastpos(const PLstr needle, const PLstr haystack, size_t start)
+size_t lstr_lastpos(const lstr_t *needle, const lstr_t *haystack, size_t start)
 {
     size_t i;
     size_t upper;
@@ -63,8 +63,8 @@ size_t Llastpos(const PLstr needle, const PLstr haystack, size_t start)
      * when upper is 0. */
     for (i = upper + 1; i > 0; i--) {
         size_t idx = i - 1;
-        if (haystack->pstr[idx] == needle->pstr[0] &&
-            memcmp(haystack->pstr + idx, needle->pstr,
+        if (haystack->data[idx] == needle->data[0] &&
+            memcmp(haystack->data + idx, needle->data,
                    needle->len) == 0) {
             return idx + 1;
         }
@@ -72,7 +72,7 @@ size_t Llastpos(const PLstr needle, const PLstr haystack, size_t start)
     return 0;
 }
 
-size_t Lverify(const PLstr from, const PLstr ref,
+size_t lstr_verify(const lstr_t *from, const lstr_t *ref,
                int mode, size_t start)
 {
     size_t i;
@@ -83,12 +83,12 @@ size_t Lverify(const PLstr from, const PLstr ref,
     if (start > from->len) return 0;
 
     for (i = start - 1; i < from->len; i++) {
-        /* present == 1 iff from->pstr[i] appears anywhere in ref */
+        /* present == 1 iff from->data[i] appears anywhere in ref */
         int present = 0;
         if (ref->len > 0) {
-            present = (memchr(ref->pstr, from->pstr[i], ref->len) != NULL);
+            present = (memchr(ref->data, from->data[i], ref->len) != NULL);
         }
-        if (mode == LVERIFY_MATCH) {
+        if (mode == LSTR_VERIFY_MATCH) {
             if (present) return i + 1;
         } else {
             if (!present) return i + 1;
@@ -97,17 +97,17 @@ size_t Lverify(const PLstr from, const PLstr ref,
     return 0;
 }
 
-int Labbrev(const PLstr long_str, const PLstr info, size_t min)
+int lstr_abbrev(const lstr_t *long_str, const lstr_t *info, size_t min)
 {
     if (long_str == NULL || info == NULL) return 0;
     if (min == 0) min = info->len;
     if (info->len < min) return 0;
     if (info->len > long_str->len) return 0;
     if (info->len == 0) return 1;   /* empty info is always an abbrev */
-    return memcmp(long_str->pstr, info->pstr, info->len) == 0;
+    return memcmp(long_str->data, info->data, info->len) == 0;
 }
 
-size_t Lcompare(const PLstr s1, const PLstr s2, char pad)
+size_t lstr_compare(const lstr_t *s1, const lstr_t *s2, char pad)
 {
     size_t i;
     size_t longer;
@@ -128,12 +128,12 @@ size_t Lcompare(const PLstr s1, const PLstr s2, char pad)
 
     /* Compare the common portion byte by byte. */
     for (i = 0; i < shorter; i++) {
-        if (s1->pstr[i] != s2->pstr[i]) return i + 1;
+        if (s1->data[i] != s2->data[i]) return i + 1;
     }
 
     /* Compare the tail of the longer string against pad. */
     for (i = shorter; i < longer; i++) {
-        unsigned char b = s1_longer ? s1->pstr[i] : s2->pstr[i];
+        unsigned char b = s1_longer ? s1->data[i] : s2->data[i];
         if (b != (unsigned char)pad) return i + 1;
     }
     return 0;

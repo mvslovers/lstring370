@@ -1,41 +1,35 @@
 /* ------------------------------------------------------------------ */
-/*  lstring.h - Length-prefixed string library for MVS 3.8j           */
+/*  lstr.h - Length-prefixed string library for MVS 3.8j              */
 /*                                                                    */
-/*  All strings are length-prefixed Lstr records with explicit        */
+/*  All strings are length-prefixed lstr_t records with explicit      */
 /*  capacity and an injectable allocator. Functions never call        */
 /*  malloc/free directly; growth and release go through the           */
 /*  lstr_alloc the caller passes in.                                  */
 /*                                                                    */
+/*  Every public function carries an asm() alias: an external name    */
+/*  is cut to 8 characters, so lstr_substr and lstr_subword would     */
+/*  both become LSTR@SUB.                                             */
+/*                                                                    */
 /*  (c) 2026 mvslovers                                                */
 /* ------------------------------------------------------------------ */
 
-#ifndef LSTRING_H
-#define LSTRING_H
+#ifndef LSTR_H
+#define LSTR_H
 
 #include <stddef.h>
+#include <stdio.h>
 #include "lstralloc.h"
 
 /* ================================================================== */
-/*  Type tag                                                          */
+/*  String record                                                     */
 /* ================================================================== */
 
-#define LSTRING_TY  0   /* The only type lstring370 itself uses.
-                         * REXX-side type caching (LINTEGER_TY,
-                         * LREAL_TY) is added by the rexx370 adapter
-                         * (WP-11b), not in this library. */
-
-/* ================================================================== */
-/*  Lstr record                                                       */
-/* ================================================================== */
-
-struct Lstr_st {
-    unsigned char *pstr;    /* data pointer (not NUL-terminated)    */
+struct lstr {
+    unsigned char *data;    /* data pointer (not NUL-terminated)    */
     size_t         len;     /* live length in bytes                 */
-    size_t         maxlen;  /* allocated capacity in bytes          */
-    short          type;    /* always LSTRING_TY                    */
+    size_t         cap;     /* allocated capacity in bytes          */
 };
-typedef struct Lstr_st  Lstr;
-typedef Lstr           *PLstr;
+typedef struct lstr  lstr_t;
 
 /* ================================================================== */
 /*  Return codes                                                      */
@@ -49,12 +43,11 @@ typedef Lstr           *PLstr;
 /*  Macros                                                            */
 /* ================================================================== */
 
-#define Llen(s)        ((s)->len)
-#define Lmaxlen(s)     ((s)->maxlen)
-#define Lpstr(s)       ((s)->pstr)
-#define Lzeroinit(s)   do { (s)->pstr = NULL; (s)->len = 0; \
-                            (s)->maxlen = 0; \
-                            (s)->type = LSTRING_TY; } while (0)
+#define lstr_len(s)    ((s)->len)
+#define lstr_cap(s)    ((s)->cap)
+#define lstr_data(s)   ((s)->data)
+#define lstr_init(s)   do { (s)->data = NULL; (s)->len = 0; \
+                            (s)->cap = 0; } while (0)
 
 /* ================================================================== */
 /*  Core operations (lstr#cor.c)                                      */
@@ -63,55 +56,70 @@ typedef Lstr           *PLstr;
 /* Ensure s has at least 'need' bytes of capacity. Grows by doubling
  * with a minimum of 16 bytes. On growth, existing content (up to
  * s->len bytes) is preserved. Returns LSTR_OK or LSTR_ERR_NOMEM. */
-int Lfx(struct lstr_alloc *a, PLstr s, size_t need);
+int lstr_reserve(struct lstr_alloc *a, lstr_t *s, size_t need)
+    asm("LSTRRESV");
 
-/* Release the buffer of s. After Lfree, s is reset to the
+/* Release the buffer of s. After lstr_free, s is reset to the
  * zero-initialized state and may be reused. */
-void Lfree(struct lstr_alloc *a, PLstr s);
+void lstr_free(struct lstr_alloc *a, lstr_t *s)
+    asm("LSTRFREE");
 
 /* Copy a NUL-terminated C string into s, replacing previous content.
  * Returns LSTR_OK or LSTR_ERR_NOMEM. */
-int Lscpy(struct lstr_alloc *a, PLstr s, const char *src);
+int lstr_set_cstr(struct lstr_alloc *a, lstr_t *s, const char *src)
+    asm("LSTRSETC");
 
-/* Copy from one Lstr into another, replacing previous content. */
-int Lstrcpy(struct lstr_alloc *a, PLstr to, const PLstr from);
+/* Copy from one lstr_t into another, replacing previous content. */
+int lstr_copy(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRCOPY");
 
 /* Append a NUL-terminated C string to s. */
-int Lcat(struct lstr_alloc *a, PLstr s, const char *src);
+int lstr_append_cstr(struct lstr_alloc *a, lstr_t *s, const char *src)
+    asm("LSTRAPPC");
 
-/* Append the contents of one Lstr to another. */
-int Lstrcat(struct lstr_alloc *a, PLstr to, const PLstr from);
+/* Append the contents of one lstr_t to another. */
+int lstr_append(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRAPPD");
 
 /* Translate s to upper / lower case in place, EBCDIC-aware via
  * <ctype.h> from crent370. Both are no-ops when len == 0. */
-void Lupper(PLstr s);
-void Llower(PLstr s);
+void lstr_upper(lstr_t *s)
+    asm("LSTRUPPR");
+void lstr_lower(lstr_t *s)
+    asm("LSTRLOWR");
 
 /* ================================================================== */
 /*  Substring / Position (lstr#sub.c)                                 */
 /*                                                                    */
 /*  Position arguments are 1-based to match REXX conventions.         */
 /*  The output `to` and the input string(s) must be distinct          */
-/*  Lstr instances; aliasing is not supported.                        */
+/*  lstr_t instances; aliasing is not supported.                      */
 /* ================================================================== */
 
 /* Sentinel meaning "from start to end of string". */
 #define LSTR_REST  ((size_t)-1)
 
-int Lsubstr (struct lstr_alloc *a, PLstr to, const PLstr from,
-             size_t start, size_t len, char pad);
-int Lleft   (struct lstr_alloc *a, PLstr to, const PLstr from,
-             size_t len, char pad);
-int Lright  (struct lstr_alloc *a, PLstr to, const PLstr from,
-             size_t len, char pad);
-int Lcenter (struct lstr_alloc *a, PLstr to, const PLstr from,
-             size_t len, char pad);
-int Linsert (struct lstr_alloc *a, PLstr to, const PLstr ins,
-             const PLstr target, size_t pos, char pad);
-int Loverlay(struct lstr_alloc *a, PLstr to, const PLstr ins,
-             const PLstr target, size_t pos, char pad);
-int Ldelstr (struct lstr_alloc *a, PLstr to, const PLstr from,
-             size_t start, size_t len);
+int lstr_substr(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+                size_t start, size_t len, char pad)
+    asm("LSTRSUBS");
+int lstr_left(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+              size_t len, char pad)
+    asm("LSTRLEFT");
+int lstr_right(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+               size_t len, char pad)
+    asm("LSTRRGHT");
+int lstr_center(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+                size_t len, char pad)
+    asm("LSTRCNTR");
+int lstr_insert(struct lstr_alloc *a, lstr_t *to, const lstr_t *ins,
+                const lstr_t *target, size_t pos, char pad)
+    asm("LSTRINSR");
+int lstr_overlay(struct lstr_alloc *a, lstr_t *to, const lstr_t *ins,
+                 const lstr_t *target, size_t pos, char pad)
+    asm("LSTROVLY");
+int lstr_delstr(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+                size_t start, size_t len)
+    asm("LSTRDELS");
 
 /* ================================================================== */
 /*  Word operations (lstr#wrd.c)                                      */
@@ -122,16 +130,23 @@ int Ldelstr (struct lstr_alloc *a, PLstr to, const PLstr from,
 /*  MVS via crent370. Word indices are 1-based.                       */
 /* ================================================================== */
 
-int    Lword       (struct lstr_alloc *a, PLstr to,
-                    const PLstr from, size_t n);
-size_t Lwords      (const PLstr s);
-int    Lsubword    (struct lstr_alloc *a, PLstr to,
-                    const PLstr from, size_t n, size_t count);
-size_t Lwordindex  (const PLstr s, size_t n);
-size_t Lwordlength (const PLstr s, size_t n);
-size_t Lwordpos    (const PLstr phrase, const PLstr s, size_t start);
-int    Ldelword    (struct lstr_alloc *a, PLstr to,
-                    const PLstr from, size_t n, size_t count);
+int lstr_word(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+              size_t n)
+    asm("LSTRWORD");
+size_t lstr_words(const lstr_t *s)
+    asm("LSTRWRDS");
+int lstr_subword(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+                 size_t n, size_t count)
+    asm("LSTRSUBW");
+size_t lstr_wordindex(const lstr_t *s, size_t n)
+    asm("LSTRWIDX");
+size_t lstr_wordlength(const lstr_t *s, size_t n)
+    asm("LSTRWLEN");
+size_t lstr_wordpos(const lstr_t *phrase, const lstr_t *s, size_t start)
+    asm("LSTRWPOS");
+int lstr_delword(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+                 size_t n, size_t count)
+    asm("LSTRDELW");
 
 /* ================================================================== */
 /*  Search / Compare (lstr#srch.c)                                    */
@@ -142,34 +157,43 @@ int    Ldelword    (struct lstr_alloc *a, PLstr to,
 /* Find the first occurrence of needle in haystack starting at the
  * 1-based position 'start'. Returns the 1-based position of the
  * match, or 0 if not found. An empty needle always returns 0. */
-size_t Lpos     (const PLstr needle, const PLstr haystack, size_t start);
+size_t lstr_pos(const lstr_t *needle, const lstr_t *haystack,
+                size_t start)
+    asm("LSTRPOS");
 
-/* Alias for Lpos matching REXX INDEX semantics. */
-size_t Lindex   (const PLstr needle, const PLstr haystack, size_t start);
+/* Alias for lstr_pos matching REXX INDEX semantics. */
+size_t lstr_index(const lstr_t *needle, const lstr_t *haystack,
+                  size_t start)
+    asm("LSTRINDX");
 
 /* Find the last occurrence of needle in haystack at or before the
  * 1-based position 'start'. If start is 0, search the whole string. */
-size_t Llastpos (const PLstr needle, const PLstr haystack, size_t start);
+size_t lstr_lastpos(const lstr_t *needle, const lstr_t *haystack,
+                    size_t start)
+    asm("LSTRLPOS");
 
-/* Verify mode for Lverify. */
-#define LVERIFY_NOMATCH   0   /* default: find first char NOT in ref   */
-#define LVERIFY_MATCH     1   /* 'M': find first char that IS in ref   */
+/* Verify mode for lstr_verify. */
+#define LSTR_VERIFY_NOMATCH   0   /* default: find first char NOT in ref   */
+#define LSTR_VERIFY_MATCH     1   /* 'M': find first char that IS in ref   */
 
 /* Find the 1-based position of the first character of 'from' (starting
  * at 'start') that is / is-not present in 'ref'. Returns 0 if every
  * character matches the criterion. */
-size_t Lverify  (const PLstr from, const PLstr ref,
-                 int mode, size_t start);
+size_t lstr_verify(const lstr_t *from, const lstr_t *ref, int mode,
+                   size_t start)
+    asm("LSTRVRFY");
 
 /* REXX ABBREV semantics: returns non-zero (truthy) if 'info' is a
  * leading substring of 'long_str' and its length is at least 'min'.
  * If min == 0, min defaults to info->len (any non-empty prefix counts). */
-int    Labbrev  (const PLstr long_str, const PLstr info, size_t min);
+int lstr_abbrev(const lstr_t *long_str, const lstr_t *info, size_t min)
+    asm("LSTRABBR");
 
 /* Compare two strings, padding the shorter one with 'pad'. Returns 0
  * if the (possibly padded) contents are equal, else the 1-based
  * position of the first differing byte. */
-size_t Lcompare (const PLstr s1, const PLstr s2, char pad);
+size_t lstr_compare(const lstr_t *s1, const lstr_t *s2, char pad)
+    asm("LSTRCOMP");
 
 /* ================================================================== */
 /*  Transform (lstr#xlt.c)                                            */
@@ -177,43 +201,50 @@ size_t Lcompare (const PLstr s1, const PLstr s2, char pad);
 
 /* Translate characters in `from` by mapping through (tablei, tableo).
  * For each byte b in from: look up b in tablei; if found at offset k
- * and k < tableo->len, replace with tableo->pstr[k]; otherwise
+ * and k < tableo->len, replace with tableo->data[k]; otherwise
  * replace with pad. If tablei is NULL, a full 256-byte identity map
  * is assumed. If tableo is NULL, the default is REXX-style uppercase
  * (tolower -> toupper is applied when tableo and tablei are both
  * NULL). */
-int Ltranslate(struct lstr_alloc *a, PLstr to, const PLstr from,
-               const PLstr tableo, const PLstr tablei, char pad);
+int lstr_translate(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+                   const lstr_t *tableo, const lstr_t *tablei, char pad)
+    asm("LSTRXLAT");
 
 /* Strip mode options. */
-#define LSTRIP_BOTH     'B'
-#define LSTRIP_LEADING  'L'
-#define LSTRIP_TRAILING 'T'
+#define LSTR_STRIP_BOTH     'B'
+#define LSTR_STRIP_LEADING  'L'
+#define LSTR_STRIP_TRAILING 'T'
 
 /* Remove leading/trailing occurrences of `strip_char` from `from`.
- * option is LSTRIP_BOTH / LSTRIP_LEADING / LSTRIP_TRAILING. */
-int Lstrip    (struct lstr_alloc *a, PLstr to, const PLstr from,
-               int option, char strip_char);
+ * option is LSTR_STRIP_BOTH / LSTR_STRIP_LEADING / LSTR_STRIP_TRAILING. */
+int lstr_strip(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+               int option, char strip_char)
+    asm("LSTRSTRP");
 
 /* Normalise whitespace: strip leading/trailing whitespace and replace
  * each interior run of whitespace with exactly n copies of pad. */
-int Lspace    (struct lstr_alloc *a, PLstr to, const PLstr from,
-               size_t n, char pad);
+int lstr_space(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+               size_t n, char pad)
+    asm("LSTRSPAC");
 
 /* Concatenate `from` with itself `n` times. */
-int Lcopies   (struct lstr_alloc *a, PLstr to, const PLstr from,
-               size_t n);
+int lstr_copies(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+                size_t n)
+    asm("LSTRCPYS");
 
 /* Reverse the bytes of `from` into `to`. */
-int Lreverse  (struct lstr_alloc *a, PLstr to, const PLstr from);
+int lstr_reverse(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRREVS");
 
 /* Replace every non-overlapping occurrence of `old_str` in `from`
  * with `new_str`. An empty old_str copies from unchanged. */
-int Lchangestr(struct lstr_alloc *a, PLstr to, const PLstr from,
-               const PLstr old_str, const PLstr new_str);
+int lstr_changestr(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
+                   const lstr_t *old_str, const lstr_t *new_str)
+    asm("LSTRCHGS");
 
 /* Count non-overlapping occurrences of `needle` in `haystack`. */
-size_t Lcountstr(const PLstr needle, const PLstr haystack);
+size_t lstr_countstr(const lstr_t *needle, const lstr_t *haystack)
+    asm("LSTRCNTS");
 
 /* ================================================================== */
 /*  Base conversion (lstr#cvt.c)                                      */
@@ -229,29 +260,36 @@ size_t Lcountstr(const PLstr needle, const PLstr haystack);
 /*  variants on top when needed.                                      */
 /* ================================================================== */
 
-int Lc2x(struct lstr_alloc *a, PLstr to, const PLstr from);
-int Lx2c(struct lstr_alloc *a, PLstr to, const PLstr from);
-int Lc2d(struct lstr_alloc *a, PLstr to, const PLstr from);
-int Ld2c(struct lstr_alloc *a, PLstr to, const PLstr from);
-int Ld2x(struct lstr_alloc *a, PLstr to, const PLstr from);
-int Lx2d(struct lstr_alloc *a, PLstr to, const PLstr from);
-int Lb2x(struct lstr_alloc *a, PLstr to, const PLstr from);
-int Lx2b(struct lstr_alloc *a, PLstr to, const PLstr from);
+int lstr_c2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRC2X");
+int lstr_x2c(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRX2C");
+int lstr_c2d(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRC2D");
+int lstr_d2c(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRD2C");
+int lstr_d2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRD2X");
+int lstr_x2d(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRX2D");
+int lstr_b2x(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRB2X");
+int lstr_x2b(struct lstr_alloc *a, lstr_t *to, const lstr_t *from)
+    asm("LSTRX2B");
 
 /* ================================================================== */
 /*  Output (lstr#fmt.c)                                               */
 /*                                                                    */
-/*  NOTE: Lformat() - the REXX FORMAT() built-in - is deliberately    */
+/*  NOTE: the REXX FORMAT() built-in is deliberately                  */
 /*  NOT part of lstring370. It depends on the NUMERIC DIGITS/FORM     */
-/*  settings of the running REXX environment and belongs in the      */
-/*  rexx370 arithmetic engine (WP-20), where the per-environment     */
-/*  wkbi_digits / wkbi_form context is available.                    */
+/*  settings of the running REXX environment and belongs in the       */
+/*  rexx370 arithmetic engine (WP-20), where the per-environment      */
+/*  wkbi_digits / wkbi_form context is available.                     */
 /* ================================================================== */
-
-#include <stdio.h>
 
 /* Write the contents of s to stream. Returns the number of bytes
  * written, or a negative value on error. */
-int Lprint(FILE *stream, const PLstr s);
+int lstr_print(FILE *stream, const lstr_t *s)
+    asm("LSTRPRNT");
 
-#endif /* LSTRING_H */
+#endif /* LSTR_H */
