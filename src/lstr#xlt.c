@@ -95,12 +95,26 @@ int lstr_strip(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
     return LSTR_OK;
 }
 
+/* Count the words of s and the characters in them. */
+static void count_words(const lstr_t *s, size_t *words, size_t *chars)
+{
+    size_t i;
+
+    *words = 0;
+    *chars = 0;
+    for (i = 0; i < s->len; i++) {
+        if (isspace(s->data[i])) continue;
+        if (i == 0 || isspace(s->data[i - 1])) (*words)++;
+        (*chars)++;
+    }
+}
+
 int lstr_space(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
            size_t n, char pad)
 {
     size_t i;
-    size_t words = 0;
-    size_t total = 0;     /* first the characters of all words */
+    size_t words;
+    size_t total;         /* first the characters of all words */
     int    rc;
     int    first_word = 1;
     unsigned char padb = (unsigned char)pad;
@@ -110,11 +124,7 @@ int lstr_space(struct lstr_alloc *a, lstr_t *to, const lstr_t *from,
     /* Size the result from the number of words. An upper bound taken
      * from from->len can wrap although the result is small, as with
      * one word and a large n. */
-    for (i = 0; i < from->len; i++) {
-        if (isspace(from->data[i])) continue;
-        if (i == 0 || isspace(from->data[i - 1])) words++;
-        total++;
-    }
+    count_words(from, &words, &total);
     if (words > 1) {
         if (n > ((size_t)-1 - total) / (words - 1)) return LSTR_ERR_NOMEM;
         total += (words - 1) * n;
